@@ -6,3 +6,4 @@ __pycache__/
 !.env.example
 ansible/inventory.ini
 prometheus/targets.json
+.local/

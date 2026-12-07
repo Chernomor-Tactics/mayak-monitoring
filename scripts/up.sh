@@ -13,6 +13,7 @@ fi
 for volume in prometheus-data grafana-data minio-data thanos-store-data; do
   docker volume inspect "observability-lab_$volume" >/dev/null 2>&1 || docker volume create "observability-lab_$volume" >/dev/null
 done
+python3 scripts/configure-alerts.py
 docker compose config --quiet
 docker compose up -d --build minio prometheus prometheus-b
 .venv/bin/python scripts/init-bucket.py

@@ -16,3 +16,15 @@ scrape_configs:
   - files:
     - /etc/prometheus/targets.json
     refresh_interval: 10s
+- job_name: alertmanager
+  static_configs:
+  - targets:
+    - alertmanager:9093
+alerting:
+  alert_relabel_configs:
+  - action: labeldrop
+    regex: replica
+  alertmanagers:
+  - static_configs:
+    - targets:
+      - alertmanager:9093

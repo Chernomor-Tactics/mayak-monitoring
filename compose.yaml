@@ -177,6 +177,20 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     mem_limit: 1g
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command:
+    - --config.file=/etc/alertmanager/local.yml
+    - --storage.path=/alertmanager
+    - --cluster.listen-address=
+    ports:
+    - 127.0.0.1:9093:9093
+    volumes:
+    - ./.local/alertmanager/config.yml:/etc/alertmanager/local.yml:ro
+    - ./.local/alertmanager/gmail_app_password:/run/secrets/gmail_app_password:ro
+    - alertmanager-data:/alertmanager
+    restart: unless-stopped
+    mem_limit: 256m
 volumes:
   prometheus-data:
     external: true
@@ -192,4 +206,5 @@ volumes:
     name: observability-lab_thanos-store-data
   prometheus-b-data: {}
   compactor-data: {}
+  alertmanager-data: {}
 name: mayak-monitoring
