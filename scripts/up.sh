@@ -9,8 +9,12 @@ if [[ ! -x .venv/bin/python ]]; then
   python3 -m venv .venv
 fi
 .venv/bin/python -m pip install -r requirements.txt
+# Explicit legacy volume names preserve existing installations after the rename.
+for volume in prometheus-data grafana-data minio-data thanos-store-data; do
+  docker volume inspect "observability-lab_$volume" >/dev/null 2>&1 || docker volume create "observability-lab_$volume" >/dev/null
+done
 docker compose config --quiet
-docker compose up -d --build minio prometheus
+docker compose up -d --build minio prometheus prometheus-b
 .venv/bin/python scripts/init-bucket.py
 docker compose up -d
 docker compose ps

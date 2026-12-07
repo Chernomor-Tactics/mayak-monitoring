@@ -1,120 +1,116 @@
-x-objstore-config: &objstore-config |
-  type: S3
-  config:
-    bucket: metrics
-    endpoint: minio:9000
-    access_key: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
-    secret_key: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
-    insecure: true
-
+x-objstore-config: "type: S3\nconfig:\n  bucket: metrics\n  endpoint: minio:9000\n  access_key: ${MINIO_ROOT_USER:?Set\
+  \ MINIO_ROOT_USER}\n  secret_key: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}\n  insecure: true\n"
 services:
   prometheus:
     image: prom/prometheus:v3.15.1
     command:
-      - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=6h
-      - --storage.tsdb.retention.size=256MB
-      - --storage.tsdb.min-block-duration=2m
-      - --storage.tsdb.max-block-duration=2m
+    - --config.file=/etc/prometheus/prometheus.yml
+    - --storage.tsdb.path=/prometheus
+    - --storage.tsdb.retention.time=6h
+    - --storage.tsdb.retention.size=256MB
+    - --storage.tsdb.min-block-duration=2m
+    - --storage.tsdb.max-block-duration=2m
     ports:
-      - "127.0.0.1:9090:9090"
+    - 127.0.0.1:9090:9090
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
-      - ./prometheus/targets.json:/etc/prometheus/targets.json:ro
-      - prometheus-data:/prometheus
+    - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    - ./prometheus/targets.json:/etc/prometheus/targets.json:ro
+    - prometheus-data:/prometheus
     restart: unless-stopped
     mem_limit: 512m
-
   grafana:
     image: grafana/grafana:13.2.4
     ports:
-      - "127.0.0.1:3000:3000"
+    - 127.0.0.1:3000:3000
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?Set the password in .env}"
-      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set the password in .env}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
     volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
-      - grafana-data:/var/lib/grafana
+    - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    - grafana-data:/var/lib/grafana
     restart: unless-stopped
     mem_limit: 512m
-
   thanos-sidecar:
-    user: "65534:65534"
+    user: 65534:65534
     image: quay.io/thanos/thanos:v0.42.4
     command:
-      - sidecar
-      - --prometheus.url=http://prometheus:9090
-      - --tsdb.path=/prometheus
-      - --grpc-address=0.0.0.0:10901
-      - --http-address=0.0.0.0:10902
-      - --objstore.config
-      - *objstore-config
+    - sidecar
+    - --prometheus.url=http://prometheus:9090
+    - --tsdb.path=/prometheus
+    - --grpc-address=0.0.0.0:10901
+    - --http-address=0.0.0.0:10902
+    - --objstore.config
+    - "type: S3\nconfig:\n  bucket: metrics\n  endpoint: minio:9000\n  access_key: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}\n\
+      \  secret_key: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}\n  insecure: true\n"
     volumes:
-      - prometheus-data:/prometheus
+    - prometheus-data:/prometheus
     depends_on:
-      - prometheus
+    - prometheus
     restart: unless-stopped
     mem_limit: 256m
-
   thanos-query:
     image: quay.io/thanos/thanos:v0.42.4
     command:
-      - query
-      - --grpc-address=0.0.0.0:10901
-      - --http-address=0.0.0.0:10902
-      - --endpoint=thanos-sidecar:10901
-      - --no-query.partial-response
-      - --endpoint=thanos-store:10901
+    - query
+    - --grpc-address=0.0.0.0:10901
+    - --http-address=0.0.0.0:10902
+    - --endpoint=thanos-sidecar:10901
+    - --endpoint=thanos-store:10901
+    - --endpoint=thanos-sidecar-b:10901
+    - --query.replica-label=replica
     ports:
-      - "127.0.0.1:10904:10902"
+    - 127.0.0.1:10904:10902
     depends_on:
-      - thanos-sidecar
+    - thanos-sidecar
+    - thanos-sidecar-b
+    - thanos-store
     restart: unless-stopped
     mem_limit: 256m
-
   minio:
     build:
       context: ./docker/minio
-    image: observability-minio:local
+    image: mayak-minio:local
     command:
-      - server
-      - /data
-      - --console-address=:9001
+    - server
+    - /data
+    - --console-address=:9001
     environment:
-      MINIO_ROOT_USER: "${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}"
-      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}"
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+    - 127.0.0.1:9000:9000
+    - 127.0.0.1:9001:9001
     volumes:
-      - minio-data:/data
+    - minio-data:/data
     restart: unless-stopped
     mem_limit: 512m
-
   store-init:
     image: prom/prometheus:v3.15.1
-    user: "0:0"
-    entrypoint: ["/bin/sh", "-c"]
-    command: ["chown 1001:1001 /var/thanos/store"]
+    user: 0:0
+    entrypoint:
+    - /bin/sh
+    - -c
+    command:
+    - chown 1001:1001 /var/thanos/store /var/thanos/compact
     volumes:
-      - thanos-store-data:/var/thanos/store
-    restart: "no"
-
+    - thanos-store-data:/var/thanos/store
+    - compactor-data:/var/thanos/compact
+    restart: 'no'
   thanos-store:
     image: quay.io/thanos/thanos:v0.42.4
     command:
-      - store
-      - --data-dir=/var/thanos/store
-      - --grpc-address=0.0.0.0:10901
-      - --http-address=0.0.0.0:10902
-      - --objstore.config
-      - *objstore-config
+    - store
+    - --data-dir=/var/thanos/store
+    - --grpc-address=0.0.0.0:10901
+    - --http-address=0.0.0.0:10902
+    - --objstore.config
+    - "type: S3\nconfig:\n  bucket: metrics\n  endpoint: minio:9000\n  access_key: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}\n\
+      \  secret_key: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}\n  insecure: true\n"
     volumes:
-      - thanos-store-data:/var/thanos/store
+    - thanos-store-data:/var/thanos/store
     depends_on:
       minio:
         condition: service_started
@@ -122,9 +118,78 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     mem_limit: 512m
-
+  prometheus-b:
+    image: prom/prometheus:v3.15.1
+    command:
+    - --config.file=/etc/prometheus/prometheus.yml
+    - --storage.tsdb.path=/prometheus
+    - --storage.tsdb.retention.time=6h
+    - --storage.tsdb.retention.size=256MB
+    - --storage.tsdb.min-block-duration=2m
+    - --storage.tsdb.max-block-duration=2m
+    ports:
+    - 127.0.0.1:9091:9090
+    volumes:
+    - ./prometheus/prometheus-b.yml:/etc/prometheus/prometheus.yml:ro
+    - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    - ./prometheus/targets.json:/etc/prometheus/targets.json:ro
+    - prometheus-b-data:/prometheus
+    restart: unless-stopped
+    mem_limit: 512m
+  thanos-sidecar-b:
+    user: 65534:65534
+    image: quay.io/thanos/thanos:v0.42.4
+    command:
+    - sidecar
+    - --prometheus.url=http://prometheus-b:9090
+    - --tsdb.path=/prometheus
+    - --grpc-address=0.0.0.0:10901
+    - --http-address=0.0.0.0:10902
+    - --objstore.config
+    - "type: S3\nconfig:\n  bucket: metrics\n  endpoint: minio:9000\n  access_key: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}\n\
+      \  secret_key: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}\n  insecure: true\n"
+    volumes:
+    - prometheus-b-data:/prometheus
+    depends_on:
+    - prometheus-b
+    restart: unless-stopped
+    mem_limit: 256m
+  thanos-compactor:
+    image: quay.io/thanos/thanos:v0.42.4
+    command:
+    - compact
+    - --data-dir=/var/thanos/compact
+    - --objstore.config
+    - "type: S3\nconfig:\n  bucket: metrics\n  endpoint: minio:9000\n  access_key: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}\n\
+      \  secret_key: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}\n  insecure: true\n"
+    - --wait
+    - --wait-interval=1m
+    - --retention.resolution-raw=7d
+    - --retention.resolution-5m=30d
+    - --retention.resolution-1h=90d
+    - --delete-delay=48h
+    volumes:
+    - compactor-data:/var/thanos/compact
+    depends_on:
+      minio:
+        condition: service_started
+      store-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    mem_limit: 1g
 volumes:
   prometheus-data:
+    external: true
+    name: observability-lab_prometheus-data
   grafana-data:
+    external: true
+    name: observability-lab_grafana-data
   minio-data:
+    external: true
+    name: observability-lab_minio-data
   thanos-store-data:
+    external: true
+    name: observability-lab_thanos-store-data
+  prometheus-b-data: {}
+  compactor-data: {}
+name: mayak-monitoring

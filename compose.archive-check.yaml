@@ -6,3 +6,4 @@ services:
       - --http-address=0.0.0.0:10902
       - --endpoint=thanos-store:10901
       - --no-query.partial-response
+      - --query.replica-label=replica
