@@ -1,0 +1,5 @@
+[
+{% for name in groups['monitoring_targets'] | default([]) %}
+  {"targets": [{{ ((hostvars[name].mayak_exporter_address | default(hostvars[name].ansible_host | default(name))) ~ ':9100') | to_json }}], "labels": {"machine": {{ name | to_json }}}}{{ ',' if not loop.last else '' }}
+{% endfor %}
+]

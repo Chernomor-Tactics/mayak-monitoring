@@ -1,7 +1,15 @@
-[monitoring_targets]
-monitor-lab ansible_host=192.0.2.10
+[monitoring_servers]
+mayak-server ansible_host=192.0.2.10 ansible_port=22
 
-[monitoring_targets:vars]
+[monitoring_targets]
+mayak-server
+# another-node ansible_host=192.0.2.11
+
+[all:vars]
 ansible_user=ubuntu
 ansible_ssh_private_key_file=~/.ssh/ansible_lab
 ansible_python_interpreter=/usr/bin/python3
+
+# SSH forwarding address may differ from the LAN address scraped by Prometheus:
+# [monitoring_targets:vars]
+# mayak_exporter_address=10.0.2.15

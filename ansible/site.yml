@@ -1,0 +1,21 @@
+---
+- name: Select compatible privilege escalation
+  hosts: monitoring_servers:monitoring_targets
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Detect classic sudo alongside sudo-rs
+      ansible.builtin.raw: test -x /usr/bin/sudo.ws
+      register: mayak_classic_sudo
+      changed_when: false
+      failed_when: false
+
+    - name: Use classic sudo when no executable is configured
+      ansible.builtin.set_fact:
+        ansible_become_exe: /usr/bin/sudo.ws
+      when:
+        - mayak_classic_sudo.rc == 0
+        - ansible_become_exe is not defined
+
+- import_playbook: playbook.yml
+- import_playbook: server.yml

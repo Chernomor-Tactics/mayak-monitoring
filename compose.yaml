@@ -194,16 +194,16 @@ services:
 volumes:
   prometheus-data:
     external: true
-    name: observability-lab_prometheus-data
+    name: ${MAYAK_VOLUME_PREFIX:-mayak-monitoring}_prometheus-data
   grafana-data:
     external: true
-    name: observability-lab_grafana-data
+    name: ${MAYAK_VOLUME_PREFIX:-mayak-monitoring}_grafana-data
   minio-data:
     external: true
-    name: observability-lab_minio-data
+    name: ${MAYAK_VOLUME_PREFIX:-mayak-monitoring}_minio-data
   thanos-store-data:
     external: true
-    name: observability-lab_thanos-store-data
+    name: ${MAYAK_VOLUME_PREFIX:-mayak-monitoring}_thanos-store-data
   prometheus-b-data: {}
   compactor-data: {}
   alertmanager-data: {}

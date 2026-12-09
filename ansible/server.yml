@@ -1,0 +1,186 @@
+---
+- name: Install Mayak monitoring server
+  hosts: monitoring_servers
+  become: true
+  vars:
+    mayak_directory: /opt/mayak
+    mayak_source: "{{ playbook_dir }}/.."
+    mayak_copy_local_email: false
+    mayak_minimum_memory_mb: 3500
+  tasks:
+    - name: Check supported operating system
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version is version('24.04', '>=')
+          - groups['monitoring_targets'] | default([]) | length > 0
+          - ansible_facts.memtotal_mb | int >= mayak_minimum_memory_mb | int
+        fail_msg: Requires Ubuntu 24.04+, at least 4 GiB RAM and one monitoring_targets host
+
+    - name: Detect existing Docker packages
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Detect existing Docker CLI
+      ansible.builtin.command: docker --version
+      register: mayak_docker_cli
+      changed_when: false
+      failed_when: false
+
+    - name: Detect existing Compose plugin
+      ansible.builtin.command: docker compose version
+      register: mayak_compose_cli
+      changed_when: false
+      failed_when: false
+
+    - name: Install Docker Compose and Python runtime
+      ansible.builtin.apt:
+        name: >-
+          {{ ['python3-venv', 'python3-pip']
+             + (['docker-buildx-plugin'] if 'docker-ce' in ansible_facts.packages else ['docker-buildx'])
+             + (['docker.io'] if mayak_docker_cli.rc != 0 else [])
+             + ((['docker-compose-plugin'] if 'docker-ce' in ansible_facts.packages else ['docker-compose-v2'])
+                if mayak_compose_cli.rc != 0 else []) }}
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        lock_timeout: 120
+
+    - name: Enable Docker on boot
+      ansible.builtin.systemd_service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Create application directories
+      ansible.builtin.file:
+        path: "{{ mayak_directory }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: ['', prometheus]
+
+    - name: Transfer application files excluding local credentials
+      ansible.builtin.copy:
+        src: "{{ mayak_source }}/{{ item }}"
+        dest: "{{ mayak_directory }}/{{ item }}"
+        mode: preserve
+      loop:
+        - compose.yaml
+        - docker/
+        - grafana/
+        - scripts/
+        - requirements-runtime.txt
+        - prometheus/prometheus.yml
+        - prometheus/prometheus-b.yml
+        - prometheus/alerts.yml
+      register: mayak_sources
+
+    - name: Generate independent server credentials once
+      ansible.builtin.command:
+        argv: [python3, scripts/configure.py, --init-only]
+        chdir: "{{ mayak_directory }}"
+      register: mayak_credentials
+      changed_when: "'Created .env' in mayak_credentials.stdout"
+
+    - name: Restrict generated credentials
+      ansible.builtin.file:
+        path: "{{ mayak_directory }}/.env"
+        mode: '0600'
+
+    - name: Render monitored endpoints from inventory
+      ansible.builtin.template:
+        src: targets.json.j2
+        dest: "{{ mayak_directory }}/prometheus/targets.json"
+        mode: '0644'
+      register: mayak_targets
+
+    - name: Install minimal server Python dependencies
+      ansible.builtin.pip:
+        requirements: "{{ mayak_directory }}/requirements-runtime.txt"
+        virtualenv: "{{ mayak_directory }}/.venv"
+        virtualenv_command: python3 -m venv
+
+    - name: Initialize local email config without overwriting existing setup
+      ansible.builtin.command:
+        argv: [python3, scripts/configure-alerts.py]
+        chdir: "{{ mayak_directory }}"
+      register: mayak_email_init
+      changed_when: "'Outbound notifications disabled' in mayak_email_init.stdout"
+
+    - name: Copy Gmail settings only when explicitly requested
+      ansible.builtin.copy:
+        src: "{{ mayak_source }}/.local/alertmanager/{{ item }}"
+        dest: "{{ mayak_directory }}/.local/alertmanager/{{ item }}"
+        mode: '0444'
+      loop: [config.yml, gmail_app_password]
+      when: mayak_copy_local_email | bool
+      no_log: true
+      register: mayak_email_copy
+
+    - name: Create persistent Docker volumes once
+      ansible.builtin.command:
+        argv: [python3, scripts/prepare-volumes.py]
+        chdir: "{{ mayak_directory }}"
+      register: mayak_volumes
+      changed_when: "'Created volume' in mayak_volumes.stdout"
+
+    - name: Validate Compose configuration without printing secrets
+      ansible.builtin.command:
+        argv: [docker, compose, config, --quiet]
+        chdir: "{{ mayak_directory }}"
+      changed_when: false
+
+    - name: Build MinIO and start object storage
+      community.docker.docker_compose_v2:
+        project_src: "{{ mayak_directory }}"
+        services: [minio]
+        state: present
+        build: "{{ 'always' if mayak_sources.changed else 'never' }}"
+        pull: never
+
+    - name: Initialize metrics bucket idempotently
+      ansible.builtin.command:
+        argv: ["{{ mayak_directory }}/.venv/bin/python", scripts/init-bucket.py]
+        chdir: "{{ mayak_directory }}"
+      register: mayak_bucket
+      changed_when: "'Bucket metrics created' in mayak_bucket.stdout"
+
+    - name: Start monitoring stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ mayak_directory }}"
+        state: present
+        build: never
+        pull: missing
+        wait: true
+        wait_timeout: 180
+
+    - name: Reload Prometheus file configuration after update
+      ansible.builtin.command:
+        argv: [docker, compose, kill, --signal, SIGHUP, prometheus, prometheus-b]
+        chdir: "{{ mayak_directory }}"
+      when: mayak_sources.changed
+      changed_when: true
+
+    - name: Reload Alertmanager after explicit Gmail update
+      ansible.builtin.command:
+        argv: [docker, compose, kill, --signal, SIGHUP, alertmanager]
+        chdir: "{{ mayak_directory }}"
+      when: mayak_email_copy.changed | default(false)
+      changed_when: true
+
+    - name: Wait for Grafana database readiness
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+        return_content: true
+      register: mayak_grafana
+      until: mayak_grafana.status == 200 and (mayak_grafana.json | default({})).get('database', '') == 'ok'
+      retries: 30
+      delay: 2
+
+    - name: Wait for Alertmanager readiness
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9093/-/ready
+      register: mayak_alertmanager
+      until: mayak_alertmanager.status == 200
+      retries: 30
+      delay: 2

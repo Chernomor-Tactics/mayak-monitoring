@@ -15,6 +15,7 @@ for attempt in range(30):
     try:
         if not client.bucket_exists("metrics"):
             client.make_bucket("metrics")
+            print("Bucket metrics created")
         break
     except Exception:
         if attempt == 29:
